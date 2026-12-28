@@ -14,47 +14,47 @@ import { adminRouter } from './server/routes/admin.ts';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const app = express();
+
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+
+// Baseline security headers (no wildcard CORS on authenticated APIs)
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('X-XSS-Protection', '0');
+  next();
+});
+
+// Allow base64 image uploads (up to 5 MB raw -> ~7 MB encoded) strictly on upload routes
+app.use('/api/admin/uploads', express.json({ limit: '8mb' }));
+app.use('/api/profile/media', express.json({ limit: '8mb' }));
+app.use(express.json({ limit: '1mb' }));
+
+// Never allow shared/browser caching on authenticated user-specific APIs
+app.use(['/api/profile', '/api/cart', '/api/wishlist', '/api/reseller-applications', '/api/reseller', '/api/admin'], (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  next();
+});
+
+// Mount Node.js backend API routes
+app.use('/api', publicRouter);
+app.use('/api', ordersRouter);
+app.use('/api/profile', profileRouter);
+app.use('/api/cart', cartRouter);
+app.use('/api/wishlist', wishlistRouter);
+app.use('/api/reseller-applications', resellerApplicationsRouter);
+app.use('/api/reseller', resellerRouter);
+app.use('/api/admin', adminRouter);
+
+// Catch unknown /api routes cleanly
+app.use('/api', (_req, res) => {
+  res.status(404).json({ ok: false, error: 'API route not found.' });
+});
+
 async function startServer() {
-  const app = express();
-
-  app.disable('x-powered-by');
-  app.set('trust proxy', 1);
-
-  // Baseline security headers (no wildcard CORS on authenticated APIs)
-  app.use((_req, res, next) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('X-XSS-Protection', '0');
-    next();
-  });
-
-  // Allow base64 image uploads (up to 5 MB raw -> ~7 MB encoded) strictly on upload routes
-  app.use('/api/admin/uploads', express.json({ limit: '8mb' }));
-  app.use('/api/profile/media', express.json({ limit: '8mb' }));
-  app.use(express.json({ limit: '1mb' }));
-
-  // Never allow shared/browser caching on authenticated user-specific APIs
-  app.use(['/api/profile', '/api/cart', '/api/wishlist', '/api/reseller-applications', '/api/reseller', '/api/admin'], (_req, res, next) => {
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-    res.setHeader('Pragma', 'no-cache');
-    next();
-  });
-
-  // Mount Node.js backend API routes
-  app.use('/api', publicRouter);
-  app.use('/api', ordersRouter);
-  app.use('/api/profile', profileRouter);
-  app.use('/api/cart', cartRouter);
-  app.use('/api/wishlist', wishlistRouter);
-  app.use('/api/reseller-applications', resellerApplicationsRouter);
-  app.use('/api/reseller', resellerRouter);
-  app.use('/api/admin', adminRouter);
-
-  // Catch unknown /api routes cleanly
-  app.use('/api', (_req, res) => {
-    res.status(404).json({ ok: false, error: 'API route not found.' });
-  });
-
   if (!serverEnv.isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -75,7 +75,11 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start TechVault server:', err);
-  process.exit(1);
-});
+if (!process.env.VERCEL) {
+  startServer().catch((err) => {
+    console.error('Failed to start TechVault server:', err);
+    process.exit(1);
+  });
+}
+
+export default app;
